@@ -1,0 +1,55 @@
+# Local development: the whole flow on your laptop, no AWS account needed.
+#   docker compose up --build
+#   curl -X POST localhost:8000/messages -H 'Content-Type: application/json' -d '{"message":"What time is breakfast?"}'
+#
+# DynamoDB Local and ElasticMQ (an SQS compatible queue) stand in for AWS.
+# There is no Bedrock locally, so every AI call fails. That is a FEATURE here:
+# you can watch the worker fail safe and send every message to staff.
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports: ["8001:8000"]
+
+  sqs:
+    image: softwaremill/elasticmq-native:latest
+    ports: ["9324:9324"]
+
+  # Creates the tables and queue, then exits.
+  init:
+    image: amazon/aws-cli:latest
+    depends_on: [dynamodb, sqs]
+    environment: &local_aws
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    entrypoint: ["/bin/sh", "/local/init.sh"]
+    volumes: ["./local:/local:ro"]
+
+  api:
+    build: ./app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports: ["8000:8000"]
+    environment: &app_env
+      <<: *local_aws
+      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
+      AWS_ENDPOINT_URL_SQS: http://sqs:9324
+      MESSAGES_TABLE: messages
+      TICKETS_TABLE: tickets
+      QUEUE_URL: http://sqs:9324/000000000000/messages
+      SERVICE_NAME: api
+
+  worker:
+    build: ./app
+    command: ["python", "-m", "triage.worker"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      <<: *app_env
+      SERVICE_NAME: worker
+      STAFF_TOPIC_ARN: ""

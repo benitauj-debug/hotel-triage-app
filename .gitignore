@@ -1,0 +1,26 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.auto.tfvars
+terraform.tfvars
+*.backend.hcl
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# google-github-actions/auth writes a short lived credentials file into the workspace
+gha-creds-*.json
+
+# OS
+.DS_Store
+
+# Ansible (vault.yml is encrypted, but it is still better kept out of a public repo)
+ansible/inventory.ini
+ansible/group_vars/monitor/vars.yml
+ansible/group_vars/monitor/vault.yml

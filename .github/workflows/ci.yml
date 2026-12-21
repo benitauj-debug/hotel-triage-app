@@ -1,0 +1,48 @@
+# App CI: runs on every pull request. Nothing here touches AWS.
+#
+#   tests        unit tests for the API, worker, AI routing, failover and backup
+#   image-build  the Dockerfile builds for arm64 (the platform Fargate runs)
+#   dockerfile   Checkov scan of the Dockerfile
+
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r app/requirements-dev.txt
+      - run: pytest -q app/tests
+
+  image-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for linux/arm64 (no push)
+        run: docker buildx build --platform linux/arm64 -t triage:ci app
+
+  dockerfile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install checkov
+      - run: checkov -d app --framework dockerfile --compact --soft-fail

@@ -1,0 +1,8 @@
+# Keep the build context small and keep secrets and test files out of the image.
+tests/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.venv/
+requirements-dev.txt

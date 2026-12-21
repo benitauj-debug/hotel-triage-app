@@ -1,0 +1,8 @@
+# Pinned versions: the same code builds the same image every time.
+# Dependabot (or you) bumps these on purpose, and CI tests the change.
+fastapi==0.165.2
+uvicorn==0.56.0
+pydantic==2.14.4
+boto3==1.44.19
+google-auth==2.63.6
+requests==2.34.2

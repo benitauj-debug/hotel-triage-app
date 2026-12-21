@@ -1,0 +1,104 @@
+# Release: runs when app code lands on main.
+#
+#   1. test again (main must be green)
+#   2. build ONE arm64 image, tag it with the commit SHA
+#   3. push it to Amazon ECR (and Google Artifact Registry when configured)
+#   4. wait for the ECR scan; stop on any CRITICAL finding
+#   5. write the new tag into the deploy repo (envs/release.tfvars) and push
+#
+# Step 5 starts the deploy repo's pipeline, which deploys to dev, runs the gates and
+# waits for your approval before prod. This repo never touches ECS itself.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC token exchanged with AWS and Google Cloud
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r app/requirements-dev.txt && pytest -q app/tests
+
+      # The app role trusts only this repo's main branch, and can only push to one ECR repo.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Second registry on Google Cloud. Skipped until GCP_WIF_PROVIDER is set.
+      # Keyless: GitHub's OIDC token is exchanged for a short lived Google token.
+      - name: Sign in to Google Cloud
+        if: vars.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+
+      - name: Set up gcloud
+        if: vars.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Let Docker push to Artifact Registry
+        if: vars.GCP_WIF_PROVIDER != ''
+        run: gcloud auth configure-docker "${{ vars.GAR_REGISTRY }}" --quiet
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build once, push to ECR (and Artifact Registry if configured)
+        run: |
+          TAGS="-t ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${IMAGE_TAG}"
+          if [ -n "${{ vars.GCP_WIF_PROVIDER }}" ]; then
+            TAGS="$TAGS -t ${{ vars.GAR_REGISTRY }}/${{ vars.GAR_REPOSITORY }}/app:${IMAGE_TAG}"
+          fi
+          docker buildx build --platform linux/arm64 --provenance=false $TAGS --push app
+
+      - name: Vulnerability gate
+        run: ./scripts/ecr_scan_gate.sh "${{ vars.ECR_REPOSITORY }}" "${IMAGE_TAG}"
+
+      # Hand over to the deploy repo. This needs a fine-grained token that can write to
+      # that ONE repo (Contents: read and write), stored as the secret DEPLOY_REPO_TOKEN.
+      # It is the one stored secret in the project: give it a short expiry and rotate it.
+      # Production alternative: a GitHub App, whose tokens are short lived.
+      - name: Check out the deploy repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.DEPLOY_REPO }}
+          token: ${{ secrets.DEPLOY_REPO_TOKEN }}
+          path: deploy
+
+      - name: Write the new image tag and push
+        working-directory: deploy
+        run: |
+          sed -i "s/^image_tag *=.*/image_tag = \"${IMAGE_TAG}\"/" terraform/envs/release.tfvars
+          git diff --exit-code terraform/envs/release.tfvars && { echo "Tag already released"; exit 0; }
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git commit -am "Release ${IMAGE_TAG::12} from ${{ github.repository }}"
+          git push
+          echo "Released ${IMAGE_TAG} to ${{ vars.DEPLOY_REPO }}" >> "$GITHUB_STEP_SUMMARY"
