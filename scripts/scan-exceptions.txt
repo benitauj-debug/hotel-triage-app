@@ -1,0 +1,11 @@
+# Accepted CRITICAL findings. Reviewed by a person, never added just to make a build pass.
+#
+# Format, one per line:   CVE-ID   expiry (YYYY-MM-DD)   reason
+#
+# Rules:
+#   1. Only for CVEs with NO fixed version available. If a fix exists, upgrade instead.
+#   2. Every entry has an expiry date, 30 days at most. After it, the gate blocks again.
+#   3. The reason says why the risk is low for THIS service, and where the fix is tracked.
+
+CVE-2026-151128  2027-01-21  perl Module::Load code injection (published 2026-12-14). Debian trixie has no fix yet. Our service is Python and never runs Perl or Module::Load; perl is only in the base image. Track: security-tracker.debian.org/tracker/CVE-2026-151128
+CVE-2026-151129  2027-01-21  perl Module::Load file loading (published 2026-12-14). Same reasoning and tracking as CVE-2026-151128.
