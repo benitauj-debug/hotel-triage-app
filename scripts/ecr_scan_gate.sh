@@ -17,6 +17,19 @@ EXCEPTIONS_FILE="$(dirname "$0")/scan-exceptions.txt"
 TODAY="$(date -u +%F)"
 
 echo "Waiting for the ECR scan of ${REPO}:${TAG} ..."
+# Right after a push, ECR can take a few seconds to register the scan-on-push job.
+# Until then it answers ScanNotFoundException and the AWS waiter gives up at once.
+# So first wait for the scan record to exist; if it never appears, start a scan.
+for i in $(seq 1 12); do
+  if aws ecr describe-image-scan-findings --repository-name "$REPO" --image-id imageTag="$TAG" >/dev/null 2>&1; then
+    break
+  fi
+  if [ "$i" -eq 12 ]; then
+    echo "No scan found after 60 s. Starting one."
+    aws ecr start-image-scan --repository-name "$REPO" --image-id imageTag="$TAG" >/dev/null
+  fi
+  sleep 5
+done
 aws ecr wait image-scan-complete --repository-name "$REPO" --image-id imageTag="$TAG"
 
 COUNTS=$(aws ecr describe-image-scan-findings \
